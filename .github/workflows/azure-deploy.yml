@@ -2,22 +2,19 @@ name: Azure Deployment
 
 on:
   push:
-    branches: ['**', '!main']
-  pull_request_target:
-    branches: [main]
-    types: [closed]
+    branches: ['**']
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'push' && 'test-deployment' || 'production-deployment' }}
+  group: ${{ github.ref == 'refs/heads/main' && 'production-deployment' || 'test-deployment' }}
   cancel-in-progress: false
   queue: max
 
 env:
   buildVersion: '${{ vars.MAJOR_VERSION }}.${{ vars.MINOR_VERSION }}.${{ github.run_number }}'
-  SourceRevisionId: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.merge_commit_sha }}
+  SourceRevisionId: ${{ github.sha }}
 
 jobs:
   build:
@@ -152,42 +149,32 @@ jobs:
 
   prod:
     name: Deploy production and run read-only verification
-    if: github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
+      pull-requests: read
       id-token: write
     runs-on: ubuntu-latest
     environment: 'prod'
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Verify current merged production commit
         id: merge
         uses: actions/github-script@v8
         with:
           script: |
-            const pr = context.payload.pull_request;
-            const repository = `${context.repo.owner}/${context.repo.repo}`.toLowerCase();
-            if (context.eventName !== 'pull_request_target' || context.payload.action !== 'closed' ||
-                pr?.merged !== true || pr.base?.ref !== 'main' ||
-                pr.base?.repo?.full_name?.toLowerCase() !== repository ||
-                !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha ?? '')) {
-              core.setFailed('A merged PR to this repository main is required.');
-              return;
-            }
-            const { data: branch } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
-            const current = branch.commit.sha === pr.merge_commit_sha;
+            const { current } = await require('./scripts/release-policy.cjs')
+              .mergedMainPush(context, github, { current: true });
             core.setOutput('current', String(current));
             if (!current) {
               core.notice('Superseded merge: production deployment skipped.');
               await core.summary.addRaw('This merge has been superseded by a newer main commit. Follow that commit’s production run.').write();
             }
-
-      - name: Checkout
-        if: steps.merge.outputs.current == 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         if: steps.merge.outputs.current == 'true'
         with:
@@ -250,11 +237,11 @@ jobs:
         if: steps.merge.outputs.current == 'true'
         env:
           READONLY_BASE_URL: https://${{ secrets.CUSTOM_DOMAIN_NAME }}
-          READONLY_EXPECTED_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+          READONLY_EXPECTED_COMMIT: ${{ github.sha }}
         run: python scripts/read-only-deployment.py --report artifacts/production-read-only.json
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('artifacts/production-read-only.json') != ''
         with:
-          name: production-read-only-evidence-${{ github.event.pull_request.merge_commit_sha }}
+          name: production-read-only-evidence-${{ github.sha }}
           path: artifacts/production-read-only.json
           if-no-files-found: error

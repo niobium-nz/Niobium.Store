@@ -74,18 +74,29 @@ not self-approve, dictate the verdict or treat pending review as an external blo
 | --- | --- |
 | Feature push, including nested branch names | Build/local tests, test deployment, commit check and real test integration |
 | PR opened, updated, reopened or marked ready | Native review and author monitoring; no production deployment or package publication |
-| PR closed with `merged: true` into main | Deploy and verify the actual merge commit; publish Contracts only if its tree changed |
-| PR closed unmerged, direct main push or manual dispatch | No deployment or package publication through these workflows |
+| Trusted push to main following its protected squash merge | Deploy and verify the actual merge commit; publish Contracts only if its tree changed |
+| Unmerged PR, direct main push without an exact merged PR association, tag or manual dispatch | No deployment or package publication through these workflows |
 
-The production job and release job explicitly require a closed, merged PR to main
-using the trusted base-repository `pull_request_target` event, so merged fork and
-Dependabot PRs can use release credentials. They never run for opened or updated
-PRs or check out an unmerged PR head. See GitHub's
-[merged-PR event guidance](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#running-your-pull_request_target-workflow-when-a-pull-request-merges).
-They check out `merge_commit_sha`. `SourceRevisionId` is embedded in the Server's
-assembly metadata, and `/health` exposes only readiness and that compiled commit.
-It performs no Store data access. Production verification rejects other methods,
-paths, redirects, malformed/oversized responses and mismatched commits.
+GitHub now applies a [default event policy blocking `pull_request_target` in public repositories](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
+Store PR #7 merged successfully but its original production and package runs
+[51847418034](https://github.com/niobium-nz/Niobium.Store/actions/runs/51847418034) and
+[51847419256](https://github.com/niobium-nz/Niobium.Store/actions/runs/51847419256)
+were blocked before creating jobs; neither could be rerun. Do not exempt this event from GitHub's protection.
+
+The release workflows now use `push` to protected main, rather than execute a
+privileged PR event. This works for accepted fork and Dependabot squash merges
+without granting PR heads access to release credentials. Each checks out only
+`github.sha` and calls the shared `scripts/release-policy.cjs` gate before Azure
+or NuGet authentication or executing application code. The gate verifies exact
+repository and main ref, a normal non-forced push, its actual immutable before
+and after SHA, one squash parent equal to the preceding main tip, and exactly
+one GitHub merged PR association whose merge SHA and base match the event.
+A missing, invalid, or ambiguous association fails closed. It allows a bounded
+retry for GitHub's association indexing, not a bypass. Branch rules still require
+a reviewed, tested squash PR; the workflow gate is additional verification.
+`SourceRevisionId` is embedded in the Server's assembly metadata, and `/health`
+exposes only readiness and that compiled commit. Production verification rejects
+other methods, paths, redirects, malformed/oversized responses and mismatched commits.
 
 Workflow-wide test concurrency covers build, deployment and integration so another
 feature deployment cannot replace the host during verification. Production and
@@ -94,19 +105,23 @@ retain up to 100 pending runs; additional runs are canceled when that queue is f
 This is supported by GitHub's current
 [concurrency reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
 Queue acquisition order can differ from merge order. After acquiring its queue,
-production validates the closed merge and compares its SHA with the current main
-tip before checkout, authentication or deployment. A superseded run records a skip
-in its summary; the agent follows the newer main commit's production run. This
-prevents an older queued run from rolling back a newer deployment. Package releases
-retain their separate merged ranges so a later documentation-only merge does not
+production validates the merged main push and compares its SHA with the current main
+tip before authentication or deployment. A superseded run records a skip in its
+summary; the agent follows the newer main commit's production run. This prevents
+an older queued run from rolling back a newer deployment. Package releases retain
+their separate verified merge ranges so a later documentation-only merge does not
 suppress an earlier Contracts release.
-Feature prerelease publication is removed; a Contracts tree comparison between the
-closed event's pre-merge `base.sha` and actual `merge_commit_sha` determines whether
-release work is needed. Fetch complete history and validate ancestry. Comparing
-only the merge's first parent would miss earlier changes in a multi-commit rebase
-merge; the full range also correctly excludes changes reverted within the PR.
-Unchanged Contracts skips restore/build, NuGet login and publication. Missing merge
-history or an invalid base fails rather than silently reporting no change.
+
+Feature prerelease publication is removed; a Contracts tree comparison between
+the verified push's before SHA and actual merge SHA determines whether release
+work is needed. Fetch complete history and validate ancestry. Unchanged Contracts
+skips restore/build, NuGet login and publication. Missing merge history or an
+invalid base fails rather than silently reporting no change. The merge that fixes
+this event policy includes explicit package release notes for the previously
+unpublished #7 framework dependency adoption so the normal conditional package
+job also recovers the skipped release, without a manual operator command or
+untrusted checkout. Future failures after jobs start follow the documented normal
+rerun and reviewed remediation process.
 
 ## Test environment and limits
 

@@ -1,13 +1,13 @@
 name: Package Publish
 
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
 
 permissions:
   id-token: write
   contents: read
+  pull-requests: read
 
 env:
   nugetFeedUrl: "https://api.nuget.org/v3/index.json"
@@ -16,7 +16,7 @@ env:
 
 jobs:
   prod-release:
-    if: github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
       group: prod-release-publish
@@ -28,17 +28,19 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v7
       with:
-        ref: ${{ github.event.pull_request.merge_commit_sha }}
+        ref: ${{ github.sha }}
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Identify changed package projects
       id: changes
       uses: actions/github-script@v8
       with:
         script: |
+          const { before, sha } = await require('./scripts/release-policy.cjs')
+            .mergedMainPush(context, github);
           core.setOutput('contracts', require('./scripts/package-policy.cjs')
-            .contractsChanged(context.payload.pull_request.merge_commit_sha,
-              context.payload.pull_request.base.sha));
+            .contractsChanged(sha, before));
 
     - name: Setup .NET
       if: steps.changes.outputs.contracts == 'true'
