@@ -7,6 +7,7 @@
     <RootNamespace>Niobium.Store</RootNamespace>
 
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <PackageReleaseNotes>Adopt the signed Niobium framework 5.0.139 contract dependency graph. Store contract model and wire shapes are unchanged.</PackageReleaseNotes>
     <IsPackable>true</IsPackable>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
